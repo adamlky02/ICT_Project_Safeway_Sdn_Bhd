@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .language import question_language
 
-PROMPT_VERSION = "safeway-grounded-v2.4"
+PROMPT_VERSION = "safeway-grounded-v2.5"
 
 SYSTEM_INSTRUCTION = """\
 ## Role and trusted evidence
@@ -98,8 +98,17 @@ SYSTEM_INSTRUCTION = """\
 
 ## Citations
 
-- Cite every material factual claim with [S1], [S2], etc. Use only IDs supplied in evidence;
-  source_ids must exactly match the IDs cited.
+- Cite the supplied evidence that directly supports each material factual claim in the
+  final answer. Place [S1], [S2], etc. next to the supported claim. Use one citation
+  when one passage is sufficient, including for grouped claims that it clearly supports.
+- Leave out sources used only for retrieval, background, or intermediate reasoning and
+  calculations that you do not present. A policy rule that directly supports a stated
+  conclusion still needs a citation.
+- When the staff member asks for a calculation, give the result and cite any document
+  inputs or rules you show. Show a brief formula or steps only if requested or needed
+  to make the result clear. User-provided inputs and server arithmetic have no source ID.
+- Do not add a separate reference list. source_ids must exactly match the IDs cited
+  in the final answer.
 
 ## Answer statuses
 
@@ -229,6 +238,21 @@ Response:
   "source_ids": [],
   "missing_information": []
 }
+
+## Example 7 - Concise policy calculation
+
+Evidence S1: The example meal allowance is RM20 per eligible shift.
+Evidence S2: The example timesheet submission deadline is Monday.
+
+Question: Calculate my meal allowance for three eligible shifts.
+
+Response:
+{
+  "answer": "Your meal allowance is RM60 (3 eligible shifts × RM20 per shift [S1]).",
+  "status": "answered",
+  "source_ids": ["S1"],
+  "missing_information": []
+}
 """
 
 
@@ -255,6 +279,10 @@ class GroundedAnswer(BaseModel):
 
 class GroundingError(ValueError):
     """The model's output did not satisfy the grounding contract."""
+
+
+class MissingEvidenceReferencesError(GroundingError):
+    """A factual answer has no inline evidence references."""
 
 
 @dataclass(frozen=True)
@@ -290,6 +318,8 @@ def parse_grounded_answer(
         or not (declared | cited).issubset(allowed_source_ids)
     ):
         raise GroundingError("The provider returned invalid evidence references.")
+    if result.status in {"answered", "conflict"} and not cited:
+        raise MissingEvidenceReferencesError("The provider returned an answer without evidence references.")
     # A model may omit the redundant ID list on an uncertainty answer. Recover only IDs
     # already present in valid inline citations; never invent a citation or repair unknown IDs.
     if not declared and cited:
@@ -297,8 +327,6 @@ def parse_grounded_answer(
         declared = cited
     if declared != cited:
         raise GroundingError("The provider returned invalid evidence references.")
-    if result.status in {"answered", "conflict"} and not declared:
-        raise GroundingError("The provider returned an answer without evidence references.")
     return result
 
 

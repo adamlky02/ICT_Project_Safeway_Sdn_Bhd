@@ -17,7 +17,7 @@ except Exception:
 try:
     from ..ai.conversation import analyze_birthday_leave, build_conversation_transcript, build_retrieval_query, serialize_reasoning_context
     from ..ai.embeddings import EmbeddingError, get_embedding
-    from ..ai.prompt import PROMPT_VERSION, build_grounded_chat_prompt, parse_grounded_answer
+    from ..ai.prompt import PROMPT_VERSION, MissingEvidenceReferencesError, build_grounded_chat_prompt, parse_grounded_answer
     from ..ai.retrieval import retrieve_passages
     from ..ai.language import question_language
     from ..ai.providers import ProviderError, ProviderTimeoutError, generate_ai_response
@@ -28,7 +28,7 @@ try:
 except ImportError:
     from ai.conversation import analyze_birthday_leave, build_conversation_transcript, build_retrieval_query, serialize_reasoning_context
     from ai.embeddings import EmbeddingError, get_embedding
-    from ai.prompt import PROMPT_VERSION, build_grounded_chat_prompt, parse_grounded_answer
+    from ai.prompt import PROMPT_VERSION, MissingEvidenceReferencesError, build_grounded_chat_prompt, parse_grounded_answer
     from ai.retrieval import retrieve_passages
     from ai.language import question_language
     from ai.providers import ProviderError, ProviderTimeoutError, generate_ai_response
@@ -151,6 +151,14 @@ def chat_with_ai(req: ChatRequest, db: Session = Depends(database.get_db), curre
             error_code = "generation_timeout"
             message = "The AI response provider took too long to respond. Please try again later."
             http_status = 504
+        elif stage == "generation" and isinstance(exc, MissingEvidenceReferencesError):
+            error_code = "generation_missing_evidence_references"
+            message = {
+                "en": "Sorry, I couldn’t verify an answer to this question right now.",
+                "ms": "Maaf, buat masa ini saya tidak dapat mengesahkan jawapan untuk soalan ini.",
+                "zh": "抱歉，我暂时无法核实这个问题的答案。",
+            }[question_language(req.message)]
+            http_status = 502
         elif stage == "generation" and isinstance(exc, ProviderError):
             # ProviderError contains only application-authored, sanitized diagnostics.
             error_code = "generation_provider_error"

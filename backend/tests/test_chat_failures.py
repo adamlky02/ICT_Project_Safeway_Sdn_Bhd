@@ -13,6 +13,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.exc import ProgrammingError
 
 with patch.dict(os.environ, {"DATABASE_URL": "sqlite://", "SECRET_KEY": "test-only-secret-not-for-deployment-12345"}), patch("dotenv.load_dotenv"), patch("boto3.client"):
+    from backend.ai import providers
     from backend.route import chat
 
 
@@ -143,6 +144,28 @@ class ChatFailureTests(unittest.TestCase):
         self.assertEqual(result["error_code"], "generation_provider_error")
         self.assertTrue(result["message"])
 
+    def test_missing_evidence_references_show_a_localized_unavailable_message(self):
+        raw_answer = json.dumps({
+            "answer": "Unverified answer", "status": "answered", "source_ids": ["S1"],
+            "missing_information": [],
+        })
+        self.generate_ai_response.side_effect = providers.generate_ai_response
+        with patch.object(providers, "_get_setting", return_value=None), patch.object(
+            providers, "_provider_request", return_value=raw_answer,
+        ):
+            for question, message in (
+                ("How many leave days?", "Sorry, I couldn’t verify an answer to this question right now."),
+                ("Berapa hari cuti?", "Maaf, buat masa ini saya tidak dapat mengesahkan jawapan untuk soalan ini."),
+                ("有多少天假？", "抱歉，我暂时无法核实这个问题的答案。"),
+            ):
+                with self.subTest(question=question), self.assertLogs(chat.logger, level="ERROR"):
+                    result = chat.chat_with_ai(chat.ChatRequest(message=question), self.db, self.user, self.response)
+                    self.assertEqual(result["message"], message)
+                    self.assertEqual(result["sources"], [])
+                    self.assertEqual(result["error_code"], "generation_missing_evidence_references")
+                    self.assertEqual(self.response.status_code, 502)
+        self.save_chat_turn.assert_not_called()
+
     def test_exhausted_503_reports_temporary_outage_with_the_numeric_status_in_logs(self):
         self.generate_ai_response.side_effect = chat.ProviderError("Safe provider failure", status_code=503)
         with self.assertLogs(chat.logger, level="ERROR") as logs:
@@ -193,10 +216,17 @@ class ChatFailureTests(unittest.TestCase):
 
         asyncio.run(exercise())
 
-    def test_success_still_returns_sources_and_saves_the_answer(self):
+    def test_success_returns_and_saves_only_sources_cited_in_the_answer(self):
+        self.db.execute.return_value.fetchall.return_value.append(
+            ("Synthetic background", "Background manual", "General", "background.txt", "2", 0.2, 2, 2),
+        )
         result = self.request()
+
+        prompt = self.generate_ai_response.call_args.args[1]
+        self.assertEqual(prompt.source_ids, ("S1", "S2"))
         self.assertEqual(result["message"], "Synthetic answer [S1]")
         self.assertEqual(result["session_id"], self.session_id)
+        self.assertEqual([source["source_id"] for source in result["sources"]], ["S1"])
         self.assertEqual(result["sources"][0]["title"], "Test manual")
         self.assertNotIn("error_code", result)
         self.save_chat_turn.assert_called_once_with(

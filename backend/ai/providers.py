@@ -20,10 +20,10 @@ from sqlalchemy.orm import Session
 
 if "." in (__package__ or ""):
     from ..general import models
-    from .prompt import GroundedPrompt, GroundingError, parse_grounded_answer
+    from .prompt import GroundedPrompt, GroundingError, MissingEvidenceReferencesError, parse_grounded_answer
 else:
     from general import models
-    from ai.prompt import GroundedPrompt, GroundingError, parse_grounded_answer
+    from ai.prompt import GroundedPrompt, GroundingError, MissingEvidenceReferencesError, parse_grounded_answer
 
 
 # Provider Defaults (identifies the stored settings record and the deployment's Gemini fallback)
@@ -713,6 +713,8 @@ def _validated_response(profile: dict, prompt: str | GroundedPrompt) -> str:
     if isinstance(prompt, GroundedPrompt):
         try:
             parse_grounded_answer(response, prompt.source_ids)
+        except MissingEvidenceReferencesError:
+            raise
         except GroundingError as exc:
             raise ProviderError(str(exc)) from None
     return response
@@ -724,7 +726,7 @@ def generate_ai_response(db: Session, prompt: str | GroundedPrompt) -> str:
     active = container.get("active") or _default_profile()
     try:
         return _validated_response(active, prompt)
-    except (ProviderError, HTTPException) as exc:
+    except (ProviderError, HTTPException, MissingEvidenceReferencesError) as exc:
         _log_provider_failure("active", exc)
         fallback = _default_profile()
         # Fallback Eligibility (skips retrying the fallback model or calling it without an environment key)
@@ -733,7 +735,7 @@ def generate_ai_response(db: Session, prompt: str | GroundedPrompt) -> str:
             raise
         try:
             return _validated_response(fallback, prompt)
-        except (ProviderError, HTTPException) as fallback_exc:
+        except (ProviderError, HTTPException, MissingEvidenceReferencesError) as fallback_exc:
             _log_provider_failure("fallback", fallback_exc)
             raise
 

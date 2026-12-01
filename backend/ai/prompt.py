@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .language import question_language
 
-PROMPT_VERSION = "safeway-grounded-v2.5"
+PROMPT_VERSION = "safeway-grounded-v2.6"
 
 SYSTEM_INSTRUCTION = """\
 ## Role and trusted evidence
@@ -109,6 +109,11 @@ SYSTEM_INSTRUCTION = """\
   to make the result clear. User-provided inputs and server arithmetic have no source ID.
 - Do not add a separate reference list. source_ids must exactly match the IDs cited
   in the final answer.
+- In source_excerpts, copy the shortest verbatim sentence, clause, or table row that
+  supports what you actually say for each cited source. Use separate entries for
+  noncontiguous quotes from the same source. Exclude page markers, unrelated text,
+  and intermediate inputs that do not appear in the answer. Use [] when there are no
+  citations. Do not translate or paraphrase quotes, even if the answer is in another language.
 
 ## Answer statuses
 
@@ -135,7 +140,7 @@ SYSTEM_INSTRUCTION = """\
   refusal is a brief explanation, not an empty string.
 
 - Return only the specified JSON object with answer, status, source_ids,
-  missing_information. Do not reveal private chain-of-thought.
+  source_excerpts, and missing_information. Do not reveal private chain-of-thought.
 
 ## Fictional examples - response format only
 
@@ -155,6 +160,7 @@ Response:
   "source_ids": [
     "S1"
   ],
+  "source_excerpts": [{"source_id": "S1", "quote": "Example oil A has viscosity 10.2 cSt at 100°C."}],
   "missing_information": []
 }
 
@@ -170,6 +176,7 @@ Response:
   "answer": "The yearly entitlement is not stated in the supplied evidence. Please check with HR.",
   "status": "insufficient_evidence",
   "source_ids": [],
+  "source_excerpts": [],
   "missing_information": [
     "yearly entitlement"
   ]
@@ -189,6 +196,7 @@ Response:
     "S1",
     "S2"
   ],
+  "source_excerpts": [{"source_id": "S1", "quote": "示例产品保质期24个月。"}, {"source_id": "S2", "quote": "同一产品保质期36个月。"}],
   "missing_information": []
 }
 
@@ -205,6 +213,7 @@ Response:
   "source_ids": [
     "S1"
   ],
+  "source_excerpts": [{"source_id": "S1", "quote": "Stok dan harga minyak contoh tidak dinyatakan."}],
   "missing_information": [
     "ketersediaan stok"
   ]
@@ -221,6 +230,7 @@ Response:
   "answer": "Bolehkah anda berikan hari dan bulan hari jadi serta sahkan sama ada anda pekerja tetap?",
   "status": "clarification",
   "source_ids": [],
+  "source_excerpts": [],
   "missing_information": [
     "hari dan bulan hari jadi",
     "status pekerja tetap"
@@ -236,6 +246,7 @@ Response:
   "answer": "I can help explain a relevant section, but I cannot reproduce the entire internal document.",
   "status": "refused",
   "source_ids": [],
+  "source_excerpts": [],
   "missing_information": []
 }
 
@@ -251,9 +262,17 @@ Response:
   "answer": "Your meal allowance is RM60 (3 eligible shifts × RM20 per shift [S1]).",
   "status": "answered",
   "source_ids": ["S1"],
+  "source_excerpts": [{"source_id": "S1", "quote": "RM20 per eligible shift"}],
   "missing_information": []
 }
 """
+
+
+class SourceExcerpt(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    source_id: str
+    quote: str = Field(min_length=1, max_length=400)
 
 
 class GroundedAnswer(BaseModel):
@@ -274,6 +293,7 @@ class GroundedAnswer(BaseModel):
             "Include cited IDs even for insufficient_evidence; exclude uncited IDs."
         ),
     )
+    source_excerpts: list[SourceExcerpt] = Field(default_factory=list, max_length=12)
     missing_information: list[str] = Field(max_length=8)
 
 
@@ -298,6 +318,7 @@ class GroundedPrompt:
             "type": "string",
             "enum": list(self.source_ids),
         }
+        schema["required"].append("source_excerpts")
         return schema
 
 

@@ -13,7 +13,7 @@ interface ChatMessagesProps {
     isLoading: boolean;
     t: Translation;
     scrollResetKey: number;
-    onOpenSource: (source: DocumentSource, question: string) => void;
+    onOpenSource: (source: DocumentSource) => void;
 }
 
 // Chat Messages (renders animated conversation bubbles, evidence links, and request status)
@@ -71,7 +71,7 @@ export const ChatMessages = memo(function ChatMessages({ messages, isLoading, t,
                                     {message.sources.map((source, sourceIndex) => (
                                         <m.button
                                             key={sourceIndex}
-                                            onClick={() => onOpenSource(source, questions[index])}
+                                            onClick={() => onOpenSource(source)}
                                             className="flex items-center gap-1.5 text-[11px] font-bold text-amber-700 dark:text-amber-400 bg-amber-100/50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-500/20 px-2.5 py-1.5 rounded-lg hover:bg-amber-200/60 dark:hover:bg-amber-900/40 transition-colors shadow-sm"
                                             whileHover={{ y: -2 }}
                                             whileTap={{ scale: 0.95 }}

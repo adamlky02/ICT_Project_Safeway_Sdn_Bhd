@@ -6,7 +6,6 @@ import { lazy, Suspense } from 'react';
 import { LoadingState } from '../feedback/LoadingState';
 import { AsyncBoundary } from '../feedback/AsyncBoundary';
 import type { Translation } from '../../translations';
-import { EmphasizedText } from '../EmphasizedText';
 const SmartPdfViewer = lazy(() => import('../SmartPdfViewer'));
 
 // Document Drawer Props (provides the selected source and close action)
@@ -14,11 +13,15 @@ interface DocumentDrawerProps {
     source: DocumentSource | null;
     t: Translation;
     onClose: () => void;
-    question?: string;
 }
 
 // Document Drawer (shows retrieved evidence beside an inline document preview)
-export function DocumentDrawer({ source, onClose, t, question = '' }: DocumentDrawerProps) {
+export function DocumentDrawer({ source, onClose, t }: DocumentDrawerProps) {
+    const pageHeader = /^Source page: ([1-9]\d*)\r?\n/.exec(source?.content ?? '');
+    const page = pageHeader ? Number(pageHeader[1]) : null;
+    const isPdf = source?.file_path.toLowerCase().endsWith('.pdf');
+    const fileUrl = source ? `${API_URL}/api/files/${source.file_path}` : '';
+    const excerpts = source?.excerpts;
     return (
         <AnimatePresence>
             {source && (
@@ -59,29 +62,34 @@ export function DocumentDrawer({ source, onClose, t, question = '' }: DocumentDr
                             </button>
                         </div>
 
-                        {/* Retrieved Excerpt (shows the exact text used to ground the AI response) */}
                         <div className="shrink-0 border-b border-amber-200 bg-amber-50/80 p-4 dark:border-amber-900/30 dark:bg-amber-900/10 sm:p-5">
-                            <div className="flex items-center gap-2 mb-3 text-amber-600 dark:text-amber-500">
+                            <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
                                 <Search size={14} />
-                                <span className="text-[10px] font-semibold tracking-wide">{t.source_excerpt}</span>
+                                {excerpts?.length ? <span className="text-xs font-semibold">{t.source_excerpt}</span> : null}
+                                {page && <span className="text-xs">{t.source_page.replace('{page}', String(page))}</span>}
+                                {isPdf && <a className="ml-auto text-xs font-semibold underline" href={fileUrl} target="_blank" rel="noreferrer">{t.open_full_pdf}</a>}
                             </div>
-                            <p className="max-h-24 overflow-y-auto border-l-[3px] border-amber-400 pl-3 text-xs font-medium italic leading-relaxed text-slate-700 custom-scrollbar dark:border-amber-500 dark:text-slate-300 sm:max-h-32 sm:pl-4">
-                                &quot;<EmphasizedText text={source.content} query={question} />&quot;
-                            </p>
-                        </div>
-
-                        {/* File Preview (renders PDFs inline and explains unsupported preview formats) */}
-                        <div className="flex-1 bg-slate-200 dark:bg-slate-950 relative w-full h-full overflow-hidden">
-                            {source.file_path.toLowerCase().endsWith('.pdf') ? (
-                                <AsyncBoundary key={source.file_path} t={t}><Suspense fallback={<LoadingState compact label={t.preview_loading} />}><SmartPdfViewer key={source.file_path} t={t} fileUrl={`${API_URL}/api/files/${source.file_path}`} searchText={source.content} /></Suspense></AsyncBoundary>
-                            ) : (
-                                <div className="flex flex-col items-center justify-center h-full text-slate-500 dark:text-slate-400 p-8 text-center">
-                                    <FileText size={48} className="mb-4 opacity-50" />
-                                    <p className="font-bold">Preview not available.</p>
-                                    <p className="text-xs mt-2">Only PDF files can be previewed directly in the terminal.</p>
+                            {excerpts?.length ? (
+                                <div className="mt-3 max-h-32 space-y-2 overflow-y-auto custom-scrollbar">
+                                    {excerpts.map(quote => <blockquote key={quote} className="border-l-[3px] border-amber-400 pl-3 text-sm leading-relaxed text-slate-700 dark:text-slate-300">{quote}</blockquote>)}
                                 </div>
+                            ) : (
+                                <details className="mt-3 text-xs text-slate-700 dark:text-slate-300">
+                                    <summary className="cursor-pointer font-semibold">{t.retrieved_passage}</summary>
+                                    <p className="mt-2 max-h-32 overflow-y-auto whitespace-pre-line leading-relaxed custom-scrollbar">{source.content.slice(pageHeader?.[0].length ?? 0)}</p>
+                                </details>
                             )}
                         </div>
+
+                        {isPdf && page && (
+                            <div className="relative min-h-0 flex-1 overflow-hidden bg-slate-200 dark:bg-slate-950">
+                                <AsyncBoundary key={`${fileUrl}#${page}`} t={t}>
+                                    <Suspense fallback={<LoadingState compact label={t.preview_loading} />}>
+                                        <SmartPdfViewer t={t} fileUrl={fileUrl} pageNumber={page} excerpts={excerpts} />
+                                    </Suspense>
+                                </AsyncBoundary>
+                            </div>
+                        )}
                     </m.aside>
                 </m.div>
             )}

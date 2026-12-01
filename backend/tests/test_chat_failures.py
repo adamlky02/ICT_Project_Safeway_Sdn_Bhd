@@ -217,20 +217,32 @@ class ChatFailureTests(unittest.TestCase):
         asyncio.run(exercise())
 
     def test_success_returns_and_saves_only_sources_cited_in_the_answer(self):
-        self.db.execute.return_value.fetchall.return_value.append(
+        self.db.execute.return_value.fetchall.return_value = [
+            ("Source page: 2\nSynthetic policy.\nUp to 7 unused days\ncarry forward with approval.", "Test manual", "General", "test.pdf", "1", 0.1, 1, 1),
             ("Synthetic background", "Background manual", "General", "background.txt", "2", 0.2, 2, 2),
-        )
+        ]
+        self.generate_ai_response.return_value = json.dumps({
+            "answer": "Up to 7 days can carry forward with approval. [S1]",
+            "status": "answered", "source_ids": ["S1"], "missing_information": [],
+            "source_excerpts": [
+                {"source_id": "S1", "quote": "Up to 7 unused days carry forward with approval."},
+                {"source_id": "S1", "quote": "Up to 9 unused days carry forward with approval."},
+                {"source_id": "S1", "quote": "Source page: 2"},
+                {"source_id": "S2", "quote": "Synthetic background"},
+            ],
+        })
         result = self.request()
 
         prompt = self.generate_ai_response.call_args.args[1]
         self.assertEqual(prompt.source_ids, ("S1", "S2"))
-        self.assertEqual(result["message"], "Synthetic answer [S1]")
+        self.assertEqual(result["message"], "Up to 7 days can carry forward with approval. [S1]")
         self.assertEqual(result["session_id"], self.session_id)
         self.assertEqual([source["source_id"] for source in result["sources"]], ["S1"])
         self.assertEqual(result["sources"][0]["title"], "Test manual")
+        self.assertEqual(result["sources"][0]["excerpts"], ["Up to 7 unused days carry forward with approval."])
         self.assertNotIn("error_code", result)
         self.save_chat_turn.assert_called_once_with(
-            self.db, self.session_id, "Synthetic question", "Synthetic answer [S1]", result["sources"],
+            self.db, self.session_id, "Synthetic question", result["message"], result["sources"],
         )
 
 

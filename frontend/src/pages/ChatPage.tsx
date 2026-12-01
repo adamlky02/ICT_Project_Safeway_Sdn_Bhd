@@ -52,7 +52,6 @@ const ChatPage = () => {
     const [profile, setProfile] = useState<UserProfile | null>(null);
     const [isLoading, setIsLoading] = useState(false);
     const [drawerSource, setDrawerSource] = useState<DocumentSource | null>(null);
-    const [drawerQuestion, setDrawerQuestion] = useState('');
 
     // Chat History & Session State
     const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
@@ -377,7 +376,7 @@ const ChatPage = () => {
                         isLoading={isLoading}
                         t={t}
                         scrollResetKey={scrollResetKey}
-                        onOpenSource={(source, question) => { setDrawerSource(source); setDrawerQuestion(question); }}
+                        onOpenSource={setDrawerSource}
                     />
 
                     {/* Message Composer (collects, sends, or cancels the current question) */}
@@ -394,7 +393,7 @@ const ChatPage = () => {
             </div>
 
             {/* Source Drawer (previews the document excerpt grounding a selected response) */}
-            <DocumentDrawer t={t} source={drawerSource} question={drawerQuestion} onClose={() => setDrawerSource(null)} />
+            <DocumentDrawer t={t} source={drawerSource} onClose={() => setDrawerSource(null)} />
         </m.div>
     );
 };

@@ -1,5 +1,6 @@
 import logging
 import json
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -116,6 +117,17 @@ def chat_with_ai(req: ChatRequest, db: Session = Depends(database.get_db), curre
         answer = parse_grounded_answer(raw_reply, prompt.source_ids)
         bot_reply = answer.answer
         sources_list = [source for source in sources_list if source["source_id"] in answer.source_ids]
+        for source in sources_list:
+            passage = re.sub(r"^(?:Source page: \d+|Product: [^\n]+\nSource: [^\n]+, page \d+)\n", "", source["content"])
+            passage = " ".join(passage.split())
+            excerpts = []
+            for excerpt in answer.source_excerpts:
+                if excerpt.source_id != source["source_id"]:
+                    continue
+                quote = " ".join(excerpt.quote.split())
+                if quote and quote in passage and quote not in excerpts:
+                    excerpts.append(quote)
+            source["excerpts"] = excerpts
         if session_id:
             try:
                 save_chat_turn(db, session_id, req.message, bot_reply, sources_list)

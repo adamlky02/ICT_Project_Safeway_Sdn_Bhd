@@ -18,6 +18,7 @@ export interface DocumentSource {
     title: string;
     category: string;
     content: string;
+    excerpts?: string[];
     file_path: string;
 }
 

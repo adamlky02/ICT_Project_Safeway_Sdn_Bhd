@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ComponentProps } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { LoadingState } from './feedback/LoadingState';
 import { FeedbackBanner } from './feedback/FeedbackBanner';
 import type { Translation } from '../translations';
+import { findPdfExcerptRanges } from '../utils/pdfExcerpt';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 
@@ -17,12 +19,11 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 interface SmartPdfViewerProps {
     fileUrl: string;
     t: Translation;
-    searchText: string;
+    pageNumber: number;
+    excerpts?: string[];
 }
 
-interface PdfTextItem {
-    str: string;
-}
+type PageProps = ComponentProps<typeof Page>;
 
 // Highlight Escaping (prevents PDF text from injecting markup into highlighted output)
 function escapeHtml(value: string): string {
@@ -34,8 +35,7 @@ function escapeHtml(value: string): string {
         .replace(/'/g, '&#039;');
 }
 
-// Smart PDF Viewer (renders every PDF page and highlights lines matching retrieved text)
-const SmartPdfViewer = ({ fileUrl, searchText, t }: SmartPdfViewerProps) => {
+const SmartPdfViewer = ({ fileUrl, pageNumber, excerpts, t }: SmartPdfViewerProps) => {
     const file = useMemo(() => ({
         url: fileUrl,
         withCredentials: true,
@@ -44,7 +44,9 @@ const SmartPdfViewer = ({ fileUrl, searchText, t }: SmartPdfViewerProps) => {
     const [loading, setLoading] = useState(true);
     const [attempt, setAttempt] = useState(0);
     const [pageWidth, setPageWidth] = useState(700);
+    const [textItems, setTextItems] = useState<(string | null)[]>([]);
     const viewerRef = useRef<HTMLDivElement>(null);
+    const scrolledExcerpts = useRef<string[] | undefined>(undefined);
 
     // Responsive Page Sizing (fits each PDF page to the drawer while preserving a sharp desktop cap)
     useEffect(() => {
@@ -67,40 +69,28 @@ const SmartPdfViewer = ({ fileUrl, searchText, t }: SmartPdfViewerProps) => {
         setLoading(false);
     }
 
-    // Keyword Highlighter (scores significant shared words and marks strong line matches)
-    const customTextRenderer = useCallback(
-        (textItem: PdfTextItem) => {
-            if (!searchText) return textItem.str;
-
-            // Significant Query Words (normalizes the retrieved excerpt and removes short terms)
-            const aiWords = searchText
-                .toLowerCase()
-                .replace(/[^a-z0-9 ]/g, '')
-                .split(' ')
-                .filter(word => word.length > 4);
-
-            if (aiWords.length === 0) return textItem.str;
-
-            // PDF Line Normalization (prepares the current text item for comparison)
-            const pdfLine = textItem.str.toLowerCase();
-
-            // Match Score (counts significant query words found in the current PDF line)
-            let matchCount = 0;
-            for (const word of aiWords) {
-                if (pdfLine.includes(word)) {
-                    matchCount++;
-                }
-            }
-
-            // Highlight Threshold (marks lines containing at least five significant query words)
-            if (matchCount >= 5) {
-                return `<mark style="background-color: rgba(255, 165, 0, 0.4); color: inherit; padding: 0 2px">${escapeHtml(textItem.str)}</mark>`;
-            }
-
-            return textItem.str;
-        },
-        [searchText]
-    );
+    const onGetTextSuccess = useCallback<NonNullable<PageProps['onGetTextSuccess']>>(({ items }) => {
+        setTextItems(items.map(item => 'str' in item ? item.str : null));
+    }, []);
+    const ranges = useMemo(() => findPdfExcerptRanges(textItems, excerpts ?? []), [textItems, excerpts]);
+    const customTextRenderer = useCallback<NonNullable<PageProps['customTextRenderer']>>(({ str, itemIndex }) => {
+        let cursor = 0;
+        let html = '';
+        for (const { start, end } of ranges[itemIndex] ?? []) {
+            html += escapeHtml(str.slice(cursor, start));
+            html += `<mark style="background-color: rgba(255, 165, 0, 0.4); color: inherit">${escapeHtml(str.slice(start, end))}</mark>`;
+            cursor = end;
+        }
+        return html + escapeHtml(str.slice(cursor));
+    }, [ranges]);
+    const onRenderTextLayerSuccess = useCallback(() => {
+        const viewer = viewerRef.current;
+        if (!viewer || !excerpts?.length || scrolledExcerpts.current === excerpts) return;
+        const highlight = viewer.querySelector('mark');
+        if (!highlight) return;
+        scrolledExcerpts.current = excerpts;
+        viewer.scrollTop += highlight.getBoundingClientRect().top - viewer.getBoundingClientRect().top - 24;
+    }, [excerpts]);
 
     return (
         // Viewer Canvas (allows two-axis scrolling so wide PDF pages are never clipped)
@@ -114,7 +104,6 @@ const SmartPdfViewer = ({ fileUrl, searchText, t }: SmartPdfViewerProps) => {
                     <div className="w-full"><LoadingState compact label={t.preview_loading} /></div>
                 )}
 
-                {/* PDF Document (renders every page with the custom searchable text layer) */}
                 <Document
                     key={attempt}
                     file={file}
@@ -124,19 +113,20 @@ const SmartPdfViewer = ({ fileUrl, searchText, t }: SmartPdfViewerProps) => {
                     className="flex flex-col items-center w-full"
                     loading={null}
                 >
-                    {Array.from({ length: numPages ?? 0 }, (_, index) => (
-                        /* PDF Page (keeps each full-width rendered page visible and sharply scaled) */
-                        <div key={`page_${index + 1}`} className="relative z-10 mb-4 w-fit max-w-full overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-800 sm:mb-6">
+                    {numPages !== null && (pageNumber <= numPages ? (
+                        <div className="relative z-10 mb-4 w-fit max-w-full overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-800 sm:mb-6">
                             <Page
-                                pageNumber={index + 1}
+                                pageNumber={pageNumber}
                                 width={pageWidth}
                                 renderTextLayer={true}
                                 renderAnnotationLayer={false}
-                                customTextRenderer={customTextRenderer}
+                                onGetTextSuccess={onGetTextSuccess}
+                                onRenderTextLayerSuccess={onRenderTextLayerSuccess}
+                                customTextRenderer={excerpts?.length ? customTextRenderer : undefined}
                                 className="dark:opacity-90"
                             />
                         </div>
-                    ))}
+                    ) : <FeedbackBanner tone="error" message={t.preview_failed} />)}
                 </Document>
             </div>
         </div>

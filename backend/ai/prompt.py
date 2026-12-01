@@ -308,7 +308,11 @@ class InvalidAnswerFormatError(GroundingError):
     """The provider response could not be parsed as a grounded answer."""
 
 
-class MissingEvidenceReferencesError(GroundingError):
+class EvidenceReferenceError(GroundingError):
+    """The answer’s citations could not be verified."""
+
+
+class MissingEvidenceReferencesError(EvidenceReferenceError):
     """A factual answer has no inline evidence references."""
 
 
@@ -365,6 +369,12 @@ def parse_grounded_answer(
         result = GroundedAnswer.model_validate_json(raw)
     except (ValidationError, ValueError, TypeError):
         raise InvalidAnswerFormatError("The provider did not return a valid structured answer.") from None
+    # Providers sometimes group multiple source IDs in one pair of brackets.
+    result.answer = re.sub(
+        r"\[(S[0-9]+(?:[ \t]*[,，][ \t]*S[0-9]+)+)\]",
+        lambda match: " ".join(f"[{source_id}]" for source_id in re.findall(r"S[0-9]+", match[1])),
+        result.answer,
+    )
     citation_order = list(dict.fromkeys(re.findall(r"\[(S[^\]\n]*)\]", result.answer)))
     cited = set(citation_order)
     declared = set(result.source_ids)
@@ -373,7 +383,7 @@ def parse_grounded_answer(
         or len(declared) != len(result.source_ids)
         or not (declared | cited).issubset(allowed_source_ids)
     ):
-        raise GroundingError("The provider returned invalid evidence references.")
+        raise EvidenceReferenceError("The provider returned invalid evidence references.")
     if result.status in {"answered", "conflict"} and not cited:
         raise MissingEvidenceReferencesError("The provider returned an answer without evidence references.")
     # A model may omit the redundant ID list on an uncertainty answer. Recover only IDs
@@ -382,7 +392,7 @@ def parse_grounded_answer(
         result.source_ids = citation_order
         declared = cited
     if declared != cited:
-        raise GroundingError("The provider returned invalid evidence references.")
+        raise EvidenceReferenceError("The provider returned invalid evidence references.")
     return result
 
 

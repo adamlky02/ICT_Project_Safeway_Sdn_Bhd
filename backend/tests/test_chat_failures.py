@@ -155,6 +155,34 @@ class ChatFailureTests(unittest.TestCase):
         self.assertEqual(result["sources"][0]["excerpts"], ["Synthetic policy"])
         self.save_chat_turn.assert_called_once()
 
+    def test_stock_question_retries_invalid_source_ids_and_hides_persistent_errors(self):
+        product = "DEMO-DCT-1L: RM49.00 per unit before tax and freight."
+        stock = "DEMO-MYY: 12 available."
+        self.db.execute.return_value.fetchall.return_value = [
+            (f"6 November 2026\n{product}\n{stock}", "Mock stock snapshot", "Catalogue", "stock.pdf", "1", 0.1, 1, 1),
+        ]
+        question = chat.ChatRequest(message="Can DEMO-MYY supply six bottles of DEMO-DCT-1L and what is the total price?")
+        valid = {
+            **GROUNDED_REPLY,
+            "answer": "Yes. 12 bottles are available. Six cost RM294 before tax and freight [S1].",
+            "source_excerpts": [{"source_id": "S1", "quote": quote} for quote in (product, stock)],
+        }
+        invalid = {**valid, "source_ids": ["S9"]}
+        self.generate_ai_response.side_effect = providers.generate_ai_response
+        for second_reply in (valid, invalid):
+            with self.subTest(second_reply=second_reply), patch.object(providers, "_get_setting", return_value=None), patch.object(
+                providers, "_provider_request", side_effect=[json.dumps(invalid), json.dumps(second_reply)],
+            ) as request:
+                result = chat.chat_with_ai(question, self.db, self.user, self.response)
+                self.assertEqual(request.call_count, 2)
+                if second_reply == valid:
+                    self.assertEqual(result["message"], valid["answer"])
+                    self.assertEqual(result["sources"][0]["excerpts"], [product, stock])
+                else:
+                    self.assertEqual(result["message"], "Sorry, I couldn’t verify an answer to this question right now.")
+                    self.assertEqual(result["sources"], [])
+        self.save_chat_turn.assert_called_once()
+
     def test_chat_rejects_a_quote_that_is_still_unverified_after_retry(self):
         invalid = json.dumps({
             **GROUNDED_REPLY, "source_excerpts": [{"source_id": "S1", "quote": "Invented quote"}],

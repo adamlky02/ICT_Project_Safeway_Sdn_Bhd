@@ -21,10 +21,10 @@ from sqlalchemy.orm import Session
 
 if "." in (__package__ or ""):
     from ..general import models
-    from .prompt import GroundedPrompt, GroundingError, InvalidAnswerFormatError, MissingEvidenceReferencesError, MissingSourceExcerptError
+    from .prompt import GroundedPrompt, GroundingError, InvalidAnswerFormatError, EvidenceReferenceError
 else:
     from general import models
-    from ai.prompt import GroundedPrompt, GroundingError, InvalidAnswerFormatError, MissingEvidenceReferencesError, MissingSourceExcerptError
+    from ai.prompt import GroundedPrompt, GroundingError, InvalidAnswerFormatError, EvidenceReferenceError
 
 
 # Provider Defaults (identifies the stored settings record and the deployment's Gemini fallback)
@@ -727,7 +727,7 @@ def _validated_response(profile: dict, prompt: str | GroundedPrompt) -> str:
     if isinstance(prompt, GroundedPrompt):
         try:
             prompt.parse_answer(response)
-        except MissingEvidenceReferencesError:
+        except EvidenceReferenceError:
             raise
         except GroundingError as exc:
             raise ProviderError(str(exc)) from None
@@ -740,22 +740,22 @@ def generate_ai_response(db: Session, prompt: str | GroundedPrompt) -> str:
     active = container.get("active") or _default_profile()
     try:
         return _validated_response(active, prompt)
-    except (ProviderError, HTTPException, MissingEvidenceReferencesError) as exc:
+    except (ProviderError, HTTPException, EvidenceReferenceError) as exc:
         _log_provider_failure("active", exc)
         fallback = _default_profile()
         # Fallback Eligibility (skips retrying the fallback model or calling it without an environment key)
         is_already_fallback = active.get("provider") == "gemini" and active.get("model") == fallback["model"]
         has_fallback = not is_already_fallback and bool(os.getenv("GOOGLE_API_KEY", "").strip())
-        if isinstance(exc, MissingSourceExcerptError) and isinstance(prompt, GroundedPrompt):
+        if isinstance(exc, EvidenceReferenceError) and isinstance(prompt, GroundedPrompt):
             prompt = replace(prompt, system_instruction=prompt.system_instruction + (
-                "\nBefore returning the answer, check that each inline citation has a short quote "
+                "\nUse only the supplied source IDs. Cite each separately as [S1], [S2], etc. List exactly the cited IDs once each in source_ids. Each citation needs a short quote "
                 "copied exactly from that source's supplied text. Preserve the original order of words and table cells."
             ))
         elif not has_fallback:
             raise
         try:
             return _validated_response(fallback if has_fallback else active, prompt)
-        except (ProviderError, HTTPException, MissingEvidenceReferencesError) as fallback_exc:
+        except (ProviderError, HTTPException, EvidenceReferenceError) as fallback_exc:
             _log_provider_failure("fallback" if has_fallback else "retry", fallback_exc)
             raise
 

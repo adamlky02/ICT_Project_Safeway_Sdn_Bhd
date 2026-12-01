@@ -37,6 +37,16 @@ class GroundingTests(unittest.TestCase):
         with self.assertRaises(GroundingError):
             parse_grounded_answer(response("No stock information was provided. [S99]", "insufficient_evidence", []), ["S1"])
 
+    def test_grouped_stock_and_price_references_accept_short_verified_quotes(self):
+        from backend.ai.prompt import GroundedPrompt
+        prompt = GroundedPrompt("", "", ("S1", "S2"), {"S1": "DEMO-MYY: 12 available", "S2": "RM49 before tax"})
+        payload = json.loads(response("Six bottles cost RM294 [S1, S2].", source_ids=["S1", "S2"]))
+        payload["source_excerpts"] = [{"source_id": "S1", "quote": "12 available"}, {"source_id": "S2", "quote": "RM49"}]
+        self.assertEqual(prompt.parse_answer(json.dumps(payload)).answer, "Six bottles cost RM294 [S1] [S2].")
+        payload["answer"] = "Six bottles cost RM294 [S1, S9]."
+        with self.assertRaises(GroundingError):
+            prompt.parse_answer(json.dumps(payload))
+
     def test_malformed_json_and_extra_fields_fail_closed(self):
         for raw in ("Plain text", '{"answer":"secret"}', response()[:-1] + ', "debug": "private"}'):
             with self.assertRaises(GroundingError):

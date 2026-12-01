@@ -17,7 +17,7 @@ except Exception:
 try:
     from ..ai.conversation import analyze_birthday_leave, build_conversation_transcript, build_retrieval_query, serialize_reasoning_context
     from ..ai.embeddings import EmbeddingError, get_embedding
-    from ..ai.prompt import PROMPT_VERSION, MissingEvidenceReferencesError, build_grounded_chat_prompt
+    from ..ai.prompt import PROMPT_VERSION, EvidenceReferenceError, build_grounded_chat_prompt
     from ..ai.retrieval import retrieve_passages
     from ..ai.language import question_language
     from ..ai.providers import ProviderError, ProviderTimeoutError, generate_ai_response
@@ -28,7 +28,7 @@ try:
 except ImportError:
     from ai.conversation import analyze_birthday_leave, build_conversation_transcript, build_retrieval_query, serialize_reasoning_context
     from ai.embeddings import EmbeddingError, get_embedding
-    from ai.prompt import PROMPT_VERSION, MissingEvidenceReferencesError, build_grounded_chat_prompt
+    from ai.prompt import PROMPT_VERSION, EvidenceReferenceError, build_grounded_chat_prompt
     from ai.retrieval import retrieve_passages
     from ai.language import question_language
     from ai.providers import ProviderError, ProviderTimeoutError, generate_ai_response
@@ -154,7 +154,7 @@ def chat_with_ai(req: ChatRequest, db: Session = Depends(database.get_db), curre
             error_code = "generation_timeout"
             message = "The AI response provider took too long to respond. Please try again later."
             http_status = 504
-        elif stage == "generation" and isinstance(exc, MissingEvidenceReferencesError):
+        elif stage == "generation" and isinstance(exc, EvidenceReferenceError):
             error_code = "generation_missing_evidence_references"
             message = {
                 "en": "Sorry, I couldn’t verify an answer to this question right now.",

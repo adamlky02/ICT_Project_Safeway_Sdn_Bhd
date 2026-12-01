@@ -115,9 +115,14 @@ export function ChatHistorySidebar({
     const formatTime = (isoString?: string) => {
         if (!isoString) return '';
         try {
-            const d = new Date(isoString);
             const now = new Date();
-            const diffDays = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
+            const timestamp = new Date(isoString).getTime();
+            if (!Number.isFinite(timestamp)) return '';
+            // Older records or clock skew can put an update ahead of this browser.
+            // Clamp it and compare local dates so midnight and DST stay correct.
+            const d = new Date(Math.min(timestamp, now.getTime()));
+            const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+            const diffDays = Math.round((day(now) - day(d)) / (1000 * 60 * 60 * 24));
             if (diffDays === 0) {
                 return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             } else if (diffDays === 1) {

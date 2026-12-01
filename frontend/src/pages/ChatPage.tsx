@@ -96,15 +96,12 @@ const ChatPage = () => {
     useEffect(() => () => cancelSidebarAutoRetract(), []);
 
     // Load Sessions from Database
-    const loadSessions = async (userId: string, autoSelectLatest: boolean = false) => {
+    const loadSessions = async () => {
         setIsLoadingSessions(true);
         setHistoryError('');
         try {
             const list = await fetchUserSessions();
             setSessions(list);
-            if (autoSelectLatest && list.length > 0 && !currentSessionId) {
-                await handleSelectSession(list[0].id);
-            }
         } catch (error) {
             console.warn('Failed to load chat sessions:', error);
             setHistoryError(t.history_load_failed);
@@ -120,6 +117,8 @@ const ChatPage = () => {
         try {
             const detail = await fetchSessionDetail(sessionId);
             setCurrentSessionId(sessionId);
+            setDrawerSource(null);
+            setInput('');
             setScrollResetKey(value => value + 1);
             setChatNotice(null);
             if (detail.messages && detail.messages.length > 0) {
@@ -150,6 +149,8 @@ const ChatPage = () => {
     // Start a Fresh New Chat
     const handleNewChat = () => {
         setCurrentSessionId(null);
+        setDrawerSource(null);
+        setInput('');
         setScrollResetKey(value => value + 1);
         setChatNotice(null);
         setMessages([
@@ -179,7 +180,7 @@ const ChatPage = () => {
         if (!user?.id) return;
         try {
             await updateSessionTitle(sessionId, newTitle);
-            await loadSessions(user.id, false);
+            await loadSessions();
             setChatNotice({ message: t.conversation_renamed, error: false });
         } catch (error) {
             console.error('Failed to rename session:', error);
@@ -211,7 +212,7 @@ const ChatPage = () => {
                     throw new Error('Failed to load profile');
                 }
                 setProfile(await readJson<UserProfile>(response));
-                void loadSessions(user.id, true);
+                void loadSessions();
             } catch (error) {
                 console.error('Failed to load profile or history:', error);
                 setHistoryError(t.history_load_failed);
@@ -278,7 +279,7 @@ const ChatPage = () => {
                 }]);
 
                 if (user?.id) {
-                    void loadSessions(user.id, false);
+                    void loadSessions();
                 }
             } else if (response.status === 401) {
                 localStorage.removeItem('userData');
@@ -344,7 +345,7 @@ const ChatPage = () => {
                 isLoading={isLoadingSessions}
                 t={t}
                 error={historyError}
-                onRetry={() => user && void loadSessions(user.id)}
+                onRetry={() => user && void loadSessions()}
             />
 
             {/* Chat Header (provides branding, history toggle, controls, and account menu) */}

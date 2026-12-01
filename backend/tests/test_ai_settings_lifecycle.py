@@ -1,5 +1,6 @@
 """AI settings lifecycle regressions using a real isolated database and mocked AI calls."""
 
+import json
 import os
 import unittest
 from datetime import datetime, timezone
@@ -57,7 +58,14 @@ class AISettingsLifecycleTests(unittest.TestCase):
             return providers.get_ai_settings(db)
 
     def test_successful_test_persists_status_and_allows_activation_after_reload(self):
-        with patch.object(providers, "_provider_request", return_value='{"answer":"CONNECTED [S1]","status":"answered","source_ids":["S1"],"missing_information":[]}') as request:
+        def reply_to_probe(profile, prompt, test_mode):
+            self.assertTrue(test_mode)
+            example = json.loads(prompt.system_instruction.split("\n", 1)[1])
+            self.assertEqual(set(example), set(prompt.response_schema["required"]))
+            self.assertEqual(example["source_excerpts"], [{"source_id": "S1", "quote": "Connection value: CONNECTED"}])
+            return f"```json\n{json.dumps(example)}\n```"
+
+        with patch.object(providers, "_provider_request", side_effect=reply_to_probe) as request:
             result = providers.test_ai_draft(self.db)
         request.assert_called_once()
         self.assertEqual(result["draft"]["test_status"], "passed")

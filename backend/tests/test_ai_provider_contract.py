@@ -77,8 +77,10 @@ class ProviderContractTests(unittest.TestCase):
         setting = SimpleNamespace(config={"active": dict(self.profile), "draft": dict(self.profile), "previous": None})
         db = MagicMock()
         with patch.object(providers, "_get_setting", return_value=setting), patch.object(providers, "_provider_request", return_value="CONNECTED"):
-            with self.assertRaises(providers.HTTPException):
+            with self.assertRaises(providers.HTTPException) as caught:
                 providers.test_ai_draft(db)
+        self.assertIn("Structured answer format", caught.exception.detail)
+        self.assertNotIn("CONNECTED", caught.exception.detail)
         self.assertEqual(setting.config["draft"]["test_status"], "failed")
 
 

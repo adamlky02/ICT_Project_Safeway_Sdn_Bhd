@@ -304,6 +304,10 @@ class GroundingError(ValueError):
     """The model's output did not satisfy the grounding contract."""
 
 
+class InvalidAnswerFormatError(GroundingError):
+    """The provider response could not be parsed as a grounded answer."""
+
+
 class MissingEvidenceReferencesError(GroundingError):
     """A factual answer has no inline evidence references."""
 
@@ -354,9 +358,13 @@ def parse_grounded_answer(
     allowed_source_ids: tuple[str, ...] | list[str],
 ) -> GroundedAnswer:
     try:
+        if isinstance(raw, str):
+            fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", raw.strip(), re.IGNORECASE | re.DOTALL)
+            if fenced:
+                raw = fenced.group(1)
         result = GroundedAnswer.model_validate_json(raw)
     except (ValidationError, ValueError, TypeError):
-        raise GroundingError("The provider did not return a valid structured answer.") from None
+        raise InvalidAnswerFormatError("The provider did not return a valid structured answer.") from None
     citation_order = list(dict.fromkeys(re.findall(r"\[(S[^\]\n]*)\]", result.answer)))
     cited = set(citation_order)
     declared = set(result.source_ids)

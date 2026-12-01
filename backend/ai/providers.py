@@ -21,10 +21,10 @@ from sqlalchemy.orm import Session
 
 if "." in (__package__ or ""):
     from ..general import models
-    from .prompt import GroundedPrompt, GroundingError, MissingEvidenceReferencesError, MissingSourceExcerptError, parse_grounded_answer
+    from .prompt import GroundedPrompt, GroundingError, InvalidAnswerFormatError, MissingEvidenceReferencesError, MissingSourceExcerptError
 else:
     from general import models
-    from ai.prompt import GroundedPrompt, GroundingError, MissingEvidenceReferencesError, MissingSourceExcerptError, parse_grounded_answer
+    from ai.prompt import GroundedPrompt, GroundingError, InvalidAnswerFormatError, MissingEvidenceReferencesError, MissingSourceExcerptError
 
 
 # Provider Defaults (identifies the stored settings record and the deployment's Gemini fallback)
@@ -630,16 +630,29 @@ def test_ai_draft(db: Session) -> dict[str, Any]:
     draft = dict(draft)
     started = time.monotonic()
     try:
+        evidence = "Connection value: CONNECTED"
+        example = json.dumps({
+            "answer": "CONNECTED [S1]",
+            "status": "answered",
+            "source_ids": ["S1"],
+            "source_excerpts": [{"source_id": "S1", "quote": evidence}],
+            "missing_information": [],
+        })
         probe = GroundedPrompt(
-            system_instruction='Return the requested JSON answer. The only evidence is S1: connection value CONNECTED. Cite it as [S1].',
-            user_content=json.dumps({"question": "What is the connection value?", "evidence": [{"source_id": "S1", "text": "Connection value: CONNECTED"}]}),
+            system_instruction="Answer using the supplied evidence. Return only a JSON object in this format, without Markdown or additional fields:\n" + example,
+            user_content=json.dumps({"question": "What is the connection value?", "evidence": [{"source_id": "S1", "text": evidence}]}),
             source_ids=("S1",),
         )
         raw_preview = _provider_request(draft, probe, test_mode=True)
         try:
-            checked = parse_grounded_answer(raw_preview, probe.source_ids)
+            checked = probe.parse_answer(raw_preview)
             if checked.status != "answered" or "CONNECTED" not in checked.answer or checked.source_ids != ["S1"]:
                 raise GroundingError("The provider did not pass the structured evidence check.")
+        except InvalidAnswerFormatError:
+            raise ProviderError(
+                "The model responded, but its reply did not match Safeway’s required JSON format. "
+                "Check Structured answer format, then save the draft and test again."
+            ) from None
         except GroundingError as exc:
             raise ProviderError(str(exc)) from None
         preview = checked.answer

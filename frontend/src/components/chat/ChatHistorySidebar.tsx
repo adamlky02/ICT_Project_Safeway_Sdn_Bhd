@@ -15,11 +15,13 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, m } from 'motion/react';
 import { downloadSessionHistories } from '../../api/chatHistory';
-import type { ChatSessionSummary } from '../../types';
+import type { ChatSessionSummary, Language } from '../../types';
+import { formatChatHistoryDate } from '../../utils/chatHistoryDate';
 import { ChatHistoryActions } from './ChatHistoryActions';
 
 interface ChatHistorySidebarProps {
     t: Translation;
+    lang: Language;
     error: string;
     onRetry: () => void;
     isOpen: boolean;
@@ -35,7 +37,7 @@ interface ChatHistorySidebarProps {
 }
 
 export function ChatHistorySidebar({
-    t, error, onRetry,
+    t, lang, error, onRetry,
     isOpen,
     onClose,
     onEngage,
@@ -112,24 +114,7 @@ export function ChatHistorySidebar({
         setEditingSessionId(null);
     };
 
-    const formatTime = (isoString?: string) => {
-        if (!isoString) return '';
-        try {
-            const d = new Date(isoString);
-            const now = new Date();
-            const diffDays = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
-            if (diffDays === 0) {
-                return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            } else if (diffDays === 1) {
-                return 'Yesterday';
-            } else if (diffDays < 7) {
-                return `${diffDays}d ago`;
-            }
-            return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-        } catch {
-            return '';
-        }
-    };
+    const now = new Date();
 
     return (
         <>
@@ -327,7 +312,7 @@ export function ChatHistorySidebar({
                                                     {session.title}
                                                 </button>
                                                 <span className="shrink-0 text-[10px] text-slate-400 dark:text-slate-500">
-                                                    {formatTime(session.updated_at || session.created_at)}
+                                                    {formatChatHistoryDate(session.updated_at, lang, now) || formatChatHistoryDate(session.created_at, lang, now)}
                                                 </span>
                                             </>
                                         )}

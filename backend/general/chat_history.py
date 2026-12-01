@@ -1,6 +1,6 @@
 import uuid
 from typing import List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
@@ -193,7 +193,7 @@ def save_chat_turn(
     # Update session updated_at
     session = db.query(ChatSession).filter(ChatSession.id == session_id).first()
     if session:
-        session.updated_at = datetime.now()
+        session.updated_at = datetime.now(timezone.utc)
 
     db.commit()
 
@@ -302,7 +302,7 @@ def update_session_title(db: Session, session_id: str, user_id: str, new_title: 
         raise HTTPException(status_code=404, detail="Session not found")
 
     session.title = new_title.strip()
-    session.updated_at = datetime.now()
+    session.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(session)
     return {"message": "Title updated", "id": str(session.id), "title": session.title}

@@ -296,7 +296,7 @@ export function AISettingsPanel({ t, developerToken, onProviderActivated, onDeve
                     </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-x-5 gap-y-6 md:grid-cols-2 xl:grid-cols-3">
+                <div className="grid grid-cols-1 items-start gap-x-5 gap-y-6 md:grid-cols-2 xl:grid-cols-3">
                     <label className="provider-field">
                         <span className="provider-field-label">{t.ai_provider_preset || 'Provider preset'}</span>
                         <select value={preset} onChange={(event) => selectPreset(event.target.value as ProviderPreset)} className={inputStyle}>

@@ -360,7 +360,9 @@ button:disabled { cursor: not-allowed; }
     box-sizing: border-box;
     height: 3rem;
     min-height: 3rem;
-    margin-top: auto;
+    /* Helper text can make adjacent fields taller; keep controls below labels. */
+    margin-top: 0;
+    flex-shrink: 0;
     padding: 0 0.875rem;
     font-size: 1rem;
     font-weight: 400;

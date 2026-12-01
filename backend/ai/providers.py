@@ -629,8 +629,25 @@ def test_ai_draft(db: Session) -> dict[str, Any]:
     draft = dict(draft)
     started = time.monotonic()
     try:
+        # JSON-object/prompt-only modes do not transmit a schema to the provider.
+        # Give every mode a complete example, including the inline citation that
+        # a JSON schema alone cannot guarantee inside the answer string.
+        expected_response = {
+            "answer": "CONNECTED [S1]",
+            "status": "answered",
+            "source_ids": ["S1"],
+            "source_excerpts": [],
+            "missing_information": [],
+        }
         probe = GroundedPrompt(
-            system_instruction='Return the requested JSON answer. The only evidence is S1: connection value CONNECTED. Cite it as [S1].',
+            system_instruction=(
+                "This is a synthetic connection and answer-format test. "
+                "The only evidence is S1: connection value CONNECTED. "
+                "Return only the JSON object shown below, without Markdown fences or extra text. "
+                "The answer string must contain the literal inline citation [S1]. "
+                "Listing S1 in source_ids alone does not satisfy the citation requirement.\n"
+                "Expected response:\n" + json.dumps(expected_response)
+            ),
             user_content=json.dumps({"question": "What is the connection value?", "evidence": [{"source_id": "S1", "text": "Connection value: CONNECTED"}]}),
             source_ids=("S1",),
         )
@@ -639,6 +656,11 @@ def test_ai_draft(db: Session) -> dict[str, Any]:
             checked = parse_grounded_answer(raw_preview, probe.source_ids)
             if checked.status != "answered" or "CONNECTED" not in checked.answer or checked.source_ids != ["S1"]:
                 raise GroundingError("The provider did not pass the structured evidence check.")
+        except MissingEvidenceReferencesError as exc:
+            raise ProviderError(
+                f"{exc} The model responded but omitted the required [S1] citation in its answer. "
+                "Try JSON schema output or another supported model, save the draft, and test again."
+            ) from None
         except GroundingError as exc:
             raise ProviderError(str(exc)) from None
         preview = checked.answer

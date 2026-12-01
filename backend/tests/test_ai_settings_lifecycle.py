@@ -1,5 +1,6 @@
 """AI settings lifecycle regressions using a real isolated database and mocked AI calls."""
 
+import json
 import os
 import unittest
 from datetime import datetime, timezone
@@ -74,6 +75,38 @@ class AISettingsLifecycleTests(unittest.TestCase):
         self.assertIsNone(activated["draft"])
         self.assertEqual(activated["previous"]["model"], self.active["model"])
         self.assertEqual(self.saved_settings()["active"]["model"], self.draft["model"])
+
+    def test_connection_probe_supplies_complete_inline_citation_example(self):
+        # JSON-object and prompt-only providers do not receive the response schema.
+        # The instruction itself must explain the complete answer and citation format.
+        raw = json.dumps({
+            "answer": "CONNECTED [S1]", "status": "answered", "source_ids": ["S1"],
+            "source_excerpts": [], "missing_information": [],
+        })
+        with patch.object(providers, "_provider_request", return_value=raw) as request:
+            providers.test_ai_draft(self.db)
+        prompt = request.call_args.args[1]
+        self.assertIn("CONNECTED [S1]", prompt.system_instruction)
+        for field in ("answer", "status", "source_ids", "source_excerpts", "missing_information"):
+            self.assertIn(f'"{field}"', prompt.system_instruction)
+
+    def test_missing_inline_citation_fails_test_and_blocks_activation(self):
+        raw = json.dumps({
+            "answer": "CONNECTED", "status": "answered", "source_ids": ["S1"],
+            "source_excerpts": [], "missing_information": [],
+        })
+        with patch.object(providers, "_provider_request", return_value=raw):
+            with self.assertRaises(HTTPException) as caught:
+                providers.test_ai_draft(self.db)
+        self.assertEqual(caught.exception.status_code, 502)
+        self.assertIn("without evidence references", caught.exception.detail)
+        saved = self.saved_settings()
+        self.assertEqual(saved["draft"]["test_status"], "failed")
+        self.assertEqual(saved["active"]["model"], self.active["model"])
+        with self.sessions() as db:
+            with self.assertRaises(HTTPException) as blocked:
+                providers.activate_ai_draft(db, "synthetic-developer")
+        self.assertEqual(blocked.exception.status_code, 409)
 
     def assert_failed_test_is_persisted(self, failure, expected_status):
         with patch.object(providers, "_provider_request", side_effect=failure):

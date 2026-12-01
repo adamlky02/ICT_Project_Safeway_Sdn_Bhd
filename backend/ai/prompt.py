@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .language import question_language
 
-PROMPT_VERSION = "safeway-grounded-v2.6"
+PROMPT_VERSION = "safeway-grounded-v2.7"
+_SOURCE_HEADER = re.compile(r"^(?:Source page: \d+|Product: [^\n]+\nSource: [^\n]+, page \d+)\r?\n")
 
 SYSTEM_INSTRUCTION = """\
 ## Role and trusted evidence
@@ -114,6 +115,8 @@ SYSTEM_INSTRUCTION = """\
   noncontiguous quotes from the same source. Exclude page markers, unrelated text,
   and intermediate inputs that do not appear in the answer. Use [] when there are no
   citations. Do not translate or paraphrase quotes, even if the answer is in another language.
+  For PDF tables, copy the text in the order it appears in the supplied evidence. If the
+  extraction separates table cells, quote the relevant contiguous fragments separately.
 
 ## Answer statuses
 
@@ -305,11 +308,35 @@ class MissingEvidenceReferencesError(GroundingError):
     """A factual answer has no inline evidence references."""
 
 
+class MissingSourceExcerptError(MissingEvidenceReferencesError):
+    """A cited source has no verifiable quote from its passage."""
+
+
 @dataclass(frozen=True)
 class GroundedPrompt:
     system_instruction: str
     user_content: str
     source_ids: tuple[str, ...]
+    source_passages: dict[str, str] | None = None
+
+    def parse_answer(self, raw: str) -> GroundedAnswer:
+        answer = parse_grounded_answer(raw, self.source_ids)
+        if self.source_passages is None:
+            return answer
+
+        passages = {
+            source_id: " ".join(_SOURCE_HEADER.sub("", self.source_passages[source_id].strip()).split())
+            for source_id in answer.source_ids
+        }
+        verified = {}
+        for excerpt in answer.source_excerpts:
+            quote = " ".join(excerpt.quote.split())
+            if quote and excerpt.source_id in passages and quote in passages[excerpt.source_id]:
+                verified[excerpt.source_id, quote] = SourceExcerpt(source_id=excerpt.source_id, quote=quote)
+        if {source_id for source_id, _ in verified} != set(answer.source_ids):
+            raise MissingSourceExcerptError("The provider returned a citation without a verifiable source excerpt.")
+        answer.source_excerpts = list(verified.values())
+        return answer
 
     @property
     def response_schema(self) -> dict:
@@ -359,6 +386,7 @@ def build_grounded_chat_prompt(
     context_text: str,
     staff_question: str,
     source_ids: tuple[str, ...] = (),
+    source_passages: dict[str, str] | None = None,
 ) -> GroundedPrompt:
     answer_language = {
         "en": "English",
@@ -388,4 +416,5 @@ def build_grounded_chat_prompt(
             ensure_ascii=False,
         ),
         source_ids=source_ids,
+        source_passages=source_passages,
     )

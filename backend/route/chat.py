@@ -1,6 +1,5 @@
 import logging
 import json
-import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -18,7 +17,7 @@ except Exception:
 try:
     from ..ai.conversation import analyze_birthday_leave, build_conversation_transcript, build_retrieval_query, serialize_reasoning_context
     from ..ai.embeddings import EmbeddingError, get_embedding
-    from ..ai.prompt import PROMPT_VERSION, MissingEvidenceReferencesError, build_grounded_chat_prompt, parse_grounded_answer
+    from ..ai.prompt import PROMPT_VERSION, MissingEvidenceReferencesError, build_grounded_chat_prompt
     from ..ai.retrieval import retrieve_passages
     from ..ai.language import question_language
     from ..ai.providers import ProviderError, ProviderTimeoutError, generate_ai_response
@@ -29,7 +28,7 @@ try:
 except ImportError:
     from ai.conversation import analyze_birthday_leave, build_conversation_transcript, build_retrieval_query, serialize_reasoning_context
     from ai.embeddings import EmbeddingError, get_embedding
-    from ai.prompt import PROMPT_VERSION, MissingEvidenceReferencesError, build_grounded_chat_prompt, parse_grounded_answer
+    from ai.prompt import PROMPT_VERSION, MissingEvidenceReferencesError, build_grounded_chat_prompt
     from ai.retrieval import retrieve_passages
     from ai.language import question_language
     from ai.providers import ProviderError, ProviderTimeoutError, generate_ai_response
@@ -110,24 +109,16 @@ def chat_with_ai(req: ChatRequest, db: Session = Depends(database.get_db), curre
             context_text=json.dumps(context_parts, ensure_ascii=False),
             staff_question=req.message,
             source_ids=tuple(source["source_id"] for source in sources_list),
+            source_passages={source["source_id"]: source["content"] for source in sources_list},
         )
         # Response Persistence (returns the generated reply even if saving the chat turn fails)
         stage = "generation"
         raw_reply = generate_ai_response(db, prompt)
-        answer = parse_grounded_answer(raw_reply, prompt.source_ids)
+        answer = prompt.parse_answer(raw_reply)
         bot_reply = answer.answer
         sources_list = [source for source in sources_list if source["source_id"] in answer.source_ids]
         for source in sources_list:
-            passage = re.sub(r"^(?:Source page: \d+|Product: [^\n]+\nSource: [^\n]+, page \d+)\n", "", source["content"])
-            passage = " ".join(passage.split())
-            excerpts = []
-            for excerpt in answer.source_excerpts:
-                if excerpt.source_id != source["source_id"]:
-                    continue
-                quote = " ".join(excerpt.quote.split())
-                if quote and quote in passage and quote not in excerpts:
-                    excerpts.append(quote)
-            source["excerpts"] = excerpts
+            source["excerpts"] = [excerpt.quote for excerpt in answer.source_excerpts if excerpt.source_id == source["source_id"]]
         if session_id:
             try:
                 save_chat_turn(db, session_id, req.message, bot_reply, sources_list)

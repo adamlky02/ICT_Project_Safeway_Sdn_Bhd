@@ -17,6 +17,13 @@ with patch.dict(os.environ, {"DATABASE_URL": "sqlite://", "SECRET_KEY": "test-on
     from backend.route import chat
 
 
+GROUNDED_REPLY = {
+    "answer": "Synthetic answer [S1]", "status": "answered", "source_ids": ["S1"],
+    "source_excerpts": [{"source_id": "S1", "quote": "Synthetic policy"}],
+    "missing_information": [],
+}
+
+
 class ChatFailureTests(unittest.TestCase):
     def setUp(self):
         self.db = MagicMock()
@@ -29,7 +36,7 @@ class ChatFailureTests(unittest.TestCase):
         for name, options in (
             ("get_or_create_session", {"return_value": SimpleNamespace(id=self.session_id)}),
             ("get_embedding", {"return_value": [0.1] * 3072}),
-            ("generate_ai_response", {"return_value": json.dumps({"answer": "Synthetic answer [S1]", "status": "answered", "source_ids": ["S1"], "missing_information": []})}),
+            ("generate_ai_response", {"return_value": json.dumps(GROUNDED_REPLY)}),
             ("save_chat_turn", {}),
         ):
             mocked = patch.object(chat, name, **options)
@@ -137,6 +144,31 @@ class ChatFailureTests(unittest.TestCase):
         self.assertEqual(result["message"], "The AI provider request failed (HTTP 429).")
         self.save_chat_turn.assert_not_called()
 
+    def test_chat_retries_once_when_inline_citation_has_no_verified_excerpt(self):
+        invalid = json.dumps({**GROUNDED_REPLY, "source_excerpts": []})
+        self.generate_ai_response.side_effect = providers.generate_ai_response
+        with patch.object(providers, "_get_setting", return_value=None), patch.object(
+            providers, "_provider_request", side_effect=[invalid, json.dumps(GROUNDED_REPLY)],
+        ) as provider_request:
+            result = self.request()
+        self.assertEqual(provider_request.call_count, 2)
+        self.assertEqual(result["sources"][0]["excerpts"], ["Synthetic policy"])
+        self.save_chat_turn.assert_called_once()
+
+    def test_chat_rejects_a_quote_that_is_still_unverified_after_retry(self):
+        invalid = json.dumps({
+            **GROUNDED_REPLY, "source_excerpts": [{"source_id": "S1", "quote": "Invented quote"}],
+        })
+        self.generate_ai_response.side_effect = providers.generate_ai_response
+        with patch.object(providers, "_get_setting", return_value=None), patch.object(
+            providers, "_provider_request", return_value=invalid,
+        ) as provider_request, self.assertLogs(chat.logger, level="ERROR"):
+            result = self.request()
+        self.assertEqual(provider_request.call_count, 2)
+        self.assertEqual(result["error_code"], "generation_missing_evidence_references")
+        self.assertEqual(result["sources"], [])
+        self.save_chat_turn.assert_not_called()
+
     def test_empty_safe_provider_error_retains_a_readable_fallback_message(self):
         self.generate_ai_response.side_effect = chat.ProviderError("")
         with self.assertLogs(chat.logger, level="ERROR"):
@@ -190,7 +222,7 @@ class ChatFailureTests(unittest.TestCase):
             entered.set()
             if not release.wait(timeout=3):
                 raise RuntimeError("Another request could not run while the provider was waiting")
-            return json.dumps({"answer": "Synthetic answer [S1]", "status": "answered", "source_ids": ["S1"], "missing_information": []})
+            return json.dumps(GROUNDED_REPLY)
 
         self.generate_ai_response.side_effect = slow_provider
         app = FastAPI()

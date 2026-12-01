@@ -7,6 +7,7 @@ import os
 import random
 import socket
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
@@ -20,10 +21,10 @@ from sqlalchemy.orm import Session
 
 if "." in (__package__ or ""):
     from ..general import models
-    from .prompt import GroundedPrompt, GroundingError, MissingEvidenceReferencesError, parse_grounded_answer
+    from .prompt import GroundedPrompt, GroundingError, MissingEvidenceReferencesError, MissingSourceExcerptError, parse_grounded_answer
 else:
     from general import models
-    from ai.prompt import GroundedPrompt, GroundingError, MissingEvidenceReferencesError, parse_grounded_answer
+    from ai.prompt import GroundedPrompt, GroundingError, MissingEvidenceReferencesError, MissingSourceExcerptError, parse_grounded_answer
 
 
 # Provider Defaults (identifies the stored settings record and the deployment's Gemini fallback)
@@ -712,7 +713,7 @@ def _validated_response(profile: dict, prompt: str | GroundedPrompt) -> str:
     response = _provider_request(profile, prompt)
     if isinstance(prompt, GroundedPrompt):
         try:
-            parse_grounded_answer(response, prompt.source_ids)
+            prompt.parse_answer(response)
         except MissingEvidenceReferencesError:
             raise
         except GroundingError as exc:
@@ -731,12 +732,18 @@ def generate_ai_response(db: Session, prompt: str | GroundedPrompt) -> str:
         fallback = _default_profile()
         # Fallback Eligibility (skips retrying the fallback model or calling it without an environment key)
         is_already_fallback = active.get("provider") == "gemini" and active.get("model") == fallback["model"]
-        if is_already_fallback or not os.getenv("GOOGLE_API_KEY", "").strip():
+        has_fallback = not is_already_fallback and bool(os.getenv("GOOGLE_API_KEY", "").strip())
+        if isinstance(exc, MissingSourceExcerptError) and isinstance(prompt, GroundedPrompt):
+            prompt = replace(prompt, system_instruction=prompt.system_instruction + (
+                "\nBefore returning the answer, check that each inline citation has a short quote "
+                "copied exactly from that source's supplied text. Preserve the original order of words and table cells."
+            ))
+        elif not has_fallback:
             raise
         try:
-            return _validated_response(fallback, prompt)
+            return _validated_response(fallback if has_fallback else active, prompt)
         except (ProviderError, HTTPException, MissingEvidenceReferencesError) as fallback_exc:
-            _log_provider_failure("fallback", fallback_exc)
+            _log_provider_failure("fallback" if has_fallback else "retry", fallback_exc)
             raise
 
 

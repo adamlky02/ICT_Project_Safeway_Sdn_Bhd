@@ -74,10 +74,13 @@ export function DocumentDrawer({ source, onClose, t }: DocumentDrawerProps) {
                                     {excerpts.map(quote => <blockquote key={quote} className="border-l-[3px] border-amber-400 pl-3 text-sm leading-relaxed text-slate-700 dark:text-slate-300">{quote}</blockquote>)}
                                 </div>
                             ) : (
-                                <details className="mt-3 text-xs text-slate-700 dark:text-slate-300">
-                                    <summary className="cursor-pointer font-semibold">{t.retrieved_passage}</summary>
-                                    <p className="mt-2 max-h-32 overflow-y-auto whitespace-pre-line leading-relaxed custom-scrollbar">{source.content.slice(pageHeader?.[0].length ?? 0)}</p>
-                                </details>
+                                <div className="mt-3 space-y-2 text-xs text-slate-700 dark:text-slate-300">
+                                    <p>{t.source_excerpt_unavailable}</p>
+                                    <details>
+                                        <summary className="cursor-pointer font-semibold">{t.retrieved_passage}</summary>
+                                        <p className="mt-2 max-h-32 overflow-y-auto whitespace-pre-line leading-relaxed custom-scrollbar">{source.content.slice(pageHeader?.[0].length ?? 0)}</p>
+                                    </details>
+                                </div>
                             )}
                         </div>
 
